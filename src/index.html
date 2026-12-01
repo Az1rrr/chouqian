@@ -48,13 +48,6 @@
     background-clip: text;
   }
 
-  .subtitle {
-    text-align: center;
-    color: var(--muted);
-    font-size: 0.875rem;
-    margin-bottom: 32px;
-  }
-
   .card {
     background: var(--card);
     border: 1px solid var(--border);
@@ -161,6 +154,11 @@
   .btn-danger:hover {
     background: rgba(233, 68, 96, 0.1);
   }
+
+  .draw-settings { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 12px 0 16px; }
+  .draw-settings button { flex: none; padding: 6px 12px; }
+  .draw-settings button:disabled { opacity: 0.4; }
+  .rolling-text, .winner-text, .history-result { min-width: 0; overflow-wrap: anywhere; }
 
   /* list display */
   .tag-list {
@@ -319,7 +317,12 @@
 
 <div class="container">
   <button class="btn-draw" id="btnDraw" disabled>开始抽签</button>
-  <p class="subtitle">输入名单，随机抽取</p>
+  <div class="draw-settings">
+    <span>每次抽取人数</span>
+    <button class="btn-secondary" id="decrease" aria-label="减少抽取人数" disabled>−</button>
+    <output id="drawCount">1</output>
+    <button class="btn-secondary" id="increase" aria-label="增加抽取人数" disabled>＋</button>
+  </div>
 
   <!-- result -->
   <div class="result-stage" id="resultStage">
@@ -371,7 +374,21 @@
   const btnClearHistory = document.getElementById('btnClearHistory');
   const confettiContainer = document.getElementById('confettiContainer');
 
+  const decrease = document.getElementById('decrease');
+  const increase = document.getElementById('increase');
+  const drawCount = document.getElementById('drawCount');
+  let count = 1;
   let names = [];
+
+  function updateCount() {
+    count = Math.max(1, Math.min(count, names.length));
+    drawCount.textContent = count;
+    decrease.disabled = isRolling || count <= 1;
+    increase.disabled = isRolling || count >= names.length;
+  }
+
+  decrease.addEventListener('click', function() { count--; updateCount(); });
+  increase.addEventListener('click', function() { count++; updateCount(); });
   let isRolling = false;
   let rollTimer = null;
 
@@ -395,6 +412,7 @@
   }
 
   function updateUI() {
+    updateCount();
     nameCount.textContent = '共 ' + names.length + ' 个名字';
     tagList.innerHTML = '';
     names.forEach(function(name, idx) {
@@ -552,53 +570,47 @@
   btnDraw.addEventListener('click', function() {
     if (isRolling || names.length < 1) return;
 
+    const pool = names.slice();
+    const drawSize = count;
+    const display = document.createElement('span');
+    display.className = 'rolling-text';
+    resultStage.replaceChildren(display);
     isRolling = true;
+    updateCount();
     btnDraw.disabled = true;
     btnDraw.textContent = '抽签中...';
     resultStage.classList.remove('winner');
 
-    var rollCount = 0;
-    var maxRolls = 20;
-    var interval = 60;
+    let frame = 0;
+    const totalFrames = 22;
 
     function roll() {
-      var idx = Math.floor(Math.random() * names.length);
-      resultStage.innerHTML = '<span class="rolling-text">' + escapeHtml(names[idx]) + '</span>';
-      rollCount++;
-
-      if (rollCount >= maxRolls) {
-        var winnerIdx = Math.floor(Math.random() * names.length);
-        var winner = names[winnerIdx];
-        var slowdownCount = 0;
-        var slowdownMax = 8;
-        var slowInterval = 100;
-
-        function slowdown() {
-          var tmpIdx = Math.floor(Math.random() * names.length);
-          resultStage.innerHTML = '<span class="rolling-text">' + escapeHtml(names[tmpIdx]) + '</span>';
-          slowdownCount++;
-          slowInterval += 50;
-
-          if (slowdownCount >= slowdownMax) {
-            resultStage.innerHTML = '<span class="winner-text">' + escapeHtml(winner) + '</span>';
-            resultStage.classList.add('winner');
-            isRolling = false;
-            btnDraw.disabled = false;
-            btnDraw.textContent = '开始抽签';
-            addHistory(winner);
-            updateUI();
-            persistConfig();
-            spawnConfetti();
-          } else {
-            rollTimer = setTimeout(slowdown, slowInterval);
-          }
-        }
-
-        rollTimer = setTimeout(slowdown, interval);
-      } else {
-        interval += 5;
-        rollTimer = setTimeout(roll, interval);
+      const group = [];
+      for (let remaining = pool.length; group.length < drawSize; remaining--) {
+        const index = Math.floor(Math.random() * remaining);
+        group.push(pool[index]);
+        [pool[index], pool[remaining - 1]] = [pool[remaining - 1], pool[index]];
       }
+      const result = group.join('、');
+      display.textContent = result;
+      frame++;
+      const delay = 60 + 240 * (frame / totalFrames) ** 3;
+      if (frame < totalFrames) {
+        rollTimer = setTimeout(roll, delay);
+        return;
+      }
+
+      rollTimer = setTimeout(function() {
+        display.className = 'winner-text';
+        resultStage.classList.add('winner');
+        isRolling = false;
+        rollTimer = null;
+        btnDraw.textContent = '开始抽签';
+        addHistory(result);
+        updateUI();
+        persistConfig();
+        spawnConfetti();
+      }, delay);
     }
 
     roll();
@@ -608,6 +620,13 @@
   document.addEventListener('visibilitychange', function() {
     if (document.hidden && rollTimer) {
       clearTimeout(rollTimer);
+      rollTimer = null;
+      if (isRolling) {
+        isRolling = false;
+        btnDraw.textContent = '开始抽签';
+        resetResult();
+        updateUI();
+      }
     }
   });
 
